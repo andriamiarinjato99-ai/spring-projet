@@ -147,6 +147,13 @@ public class CashPointService {
         return toLoginResponse(cashPoint, tokens);
     }
 
+    /** Vérifie le numéro et le mot de passe et renvoie le CashPoint (le token utilisateur éventuel est ignoré). */
+    public CashPoint authenticate(String numero, String password) {
+        login(numero, password);
+        return cashPointRepository.findByNumero(PhoneUtil.normalize(numero))
+                .orElseThrow(() -> badCredentials());
+    }
+
     /** Profil sans le mot de passe (ni l'id), suivi des tokens. */
     private AuthDto.LoginResponse toLoginResponse(CashPoint c, AuthDto.TokenResponse t) {
         return new AuthDto.LoginResponse(

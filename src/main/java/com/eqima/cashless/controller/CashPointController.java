@@ -37,50 +37,6 @@ public class CashPointController {
         return new ResponseEntity<>(cashPointService.createCashPoint(request), HttpStatus.CREATED);
     }
 
-    /**
-     * Login par numéro de téléphone malgache.
-     * Corps de la réponse : le profil seulement. Les tokens sont dans les en-têtes
-     * X-Access-Token, X-Refresh-Token et X-Expires-In.
-     */
-    @PostMapping("/login")
-    public ResponseEntity<AuthDto.ProfileResponse> login(@RequestBody LoginRequest loginRequest) {
-        AuthDto.LoginResponse r = cashPointService.login(loginRequest.getNumero(), loginRequest.getPassword());
-
-        AuthDto.ProfileResponse profile = new AuthDto.ProfileResponse(
-                r.signature(), r.idCarte(), r.idDistributeur(), r.nom(), r.email(), r.numero(),
-                r.validation(), r.idFokontany(), r.repere(), r.marquage(),
-                r.latitude(), r.lieu(), r.longitude());
-
-        return ResponseEntity.ok()
-                .header("X-Access-Token", r.accessToken())
-                .header("X-Refresh-Token", r.refreshToken())
-                .header("X-Expires-In", String.valueOf(r.expiresIn()))
-                .body(profile);
-    }
-
-    @PostMapping("/refresh")
-    public ResponseEntity<AuthDto.TokenResponse> refresh(@RequestBody AuthDto.RefreshRequest request) {
-        return ResponseEntity.ok(cashPointService.refresh(request.refreshToken()));
-    }
-
-    // ---------- Utilisateur connecté : son propre compte ----------
-
-    /** Profil de l'utilisateur identifié par son token. */
-    @GetMapping("/me")
-    public ResponseEntity<CashPointDto.Response> me(@AuthenticationPrincipal Jwt jwt) {
-        return cashPointService.getCashPointByNumero(jwt.getClaimAsString("preferred_username"))
-                .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.status(HttpStatus.NOT_FOUND).build());
-    }
-
-    /** Modifie son propre profil (numero, email, password et validation ne sont pas modifiables ici). */
-    @PutMapping("/me")
-    public ResponseEntity<CashPointDto.Response> updateMe(@AuthenticationPrincipal Jwt jwt,
-                                                          @RequestBody CashPointDto.Request request) {
-        return ResponseEntity.ok(
-                cashPointService.updateByNumero(jwt.getClaimAsString("preferred_username"), request));
-    }
-
     @GetMapping("/{id}")
     public ResponseEntity<CashPointDto.Response> getCashPointById(@PathVariable Integer id,
                                                                   @AuthenticationPrincipal Jwt jwt,
@@ -111,7 +67,7 @@ public class CashPointController {
 
     private static boolean isAdmin(Authentication authentication) {
         return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_admin".equals(a.getAuthority()));
+                .anyMatch(a -> "ROLE_admin".equals(a.getAuthority()) || "ROLE_api-client".equals(a.getAuthority()));
     }
 
     public static class LoginRequest {

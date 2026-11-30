@@ -3,6 +3,7 @@ target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
+src/main/resources/application-dev.properties
 
 ### STS ###
 .apt_generated
@@ -12,7 +13,11 @@ target/
 .settings
 .springBeans
 .sts4-cache
-
+.env
+aro-env.ps1
+.env
+config/
+target/
 ### IntelliJ IDEA ###
 .idea
 *.iws

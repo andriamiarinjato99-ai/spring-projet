@@ -40,21 +40,63 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/error").permitAll()
-                .requestMatchers("/api/cash-points/register",
-                                 "/api/cash-points/login",
-                                 "/api/cash-points/refresh").hasRole("api-client")
-                .requestMatchers(HttpMethod.GET, "/api/cash-points/me").authenticated()
-                .requestMatchers(HttpMethod.PUT, "/api/cash-points/me").authenticated()
+                .requestMatchers("/api/cash-points/register").hasRole("api-client")
 
-                // GET /{id} : le contrôleur vérifie que l'utilisateur est le propriétaire (ou admin)
-                .requestMatchers(HttpMethod.GET, "/api/cash-points/{id}").authenticated()
+                // API cashpoint : login, crédit restant, consommation
+                .requestMatchers(HttpMethod.GET, "/cashpoint/existenceVerifying").hasAnyRole("api-client", "admin")
+                .requestMatchers(HttpMethod.GET, "/transaction/credit/credit_left").hasAnyRole("api-client", "admin")
+                .requestMatchers(HttpMethod.POST, "/transaction/credit/credit_decrease",
+                                                "/transaction/credit/credit_decrease/{operateur}"
+                ).hasAnyRole("api-client", "admin")
+
+                // Toutes les API s'appellent avec le token Keycloak du client (rôle api-client) : pas de token par utilisateur
+                .requestMatchers(HttpMethod.GET, "/api/cash-points/{id}").hasAnyRole("api-client", "admin")
 
                 // Admin uniquement : liste, modification et suppression de n'importe quel compte
                 .requestMatchers(HttpMethod.GET, "/api/cash-points").hasRole("admin")
                 .requestMatchers(HttpMethod.PUT, "/api/cash-points/{id}").hasRole("admin")
                 .requestMatchers(HttpMethod.DELETE, "/api/cash-points/{id}").hasRole("admin")
+                .requestMatchers(HttpMethod.POST, "/api/credits/achat").hasAnyRole("api-client", "admin")
+                .requestMatchers(HttpMethod.GET, "/api/credits/prix").hasAnyRole("api-client", "admin")
+                .requestMatchers(HttpMethod.POST, "/api/cashpoints/{idCashpoint}/credit/recalcul").hasRole("admin")
+                .requestMatchers(HttpMethod.GET, "/api/transactions-crediteo/{id}").hasAnyRole("api-client", "admin")
+                .requestMatchers(HttpMethod.GET, "/api/transactions-crediteo").hasAnyRole("api-client", "admin")
 
-                .anyRequest().authenticated()
+                // Tarifs par opérateur : liste des actifs pour tout CashPoint connecté, gestion réservée à l'admin
+                .requestMatchers(HttpMethod.GET, "/api/tarifs-crediteo").hasAnyRole("api-client", "admin")
+                .requestMatchers("/api/tarifs-crediteo/**").hasRole("admin")
+
+                // Lecture selon le rôle Keycloak (compte connecté dans la console) :
+                //   eqima : tout | jirama : facture + recharge | loowatt : Loowatt | aro : tableau de bord (Aro)
+                .requestMatchers(HttpMethod.GET, "/api/paiements-facture/**", "/api/paiements-recharge/**")
+                        .hasAnyRole("admin", "eqima", "jirama")
+                .requestMatchers(HttpMethod.GET, "/api/paiements-loowatt/**")
+                        .hasAnyRole("admin", "eqima", "loowatt")
+                // Pages « Assurance » (Auto Moto, Voyazera) : données de l'API externe Aro
+                .requestMatchers(HttpMethod.GET, "/api/aro/**").hasAnyRole("admin", "eqima", "aro")
+                // Graphiques de la semaine et historique annuel : réservés au seul rôle eqima (à placer avant la règle générale du dashboard)
+                .requestMatchers(HttpMethod.GET, "/api/dashboard/semaine", "/api/dashboard/historique-annuel").hasRole("eqima")
+                .requestMatchers(HttpMethod.GET, "/api/dashboard/**")
+                        .hasAnyRole("admin", "eqima", "jirama", "aro", "loowatt")
+
+                // Page « Reste du Kredit » : rôle eqima uniquement (admin aussi)
+                .requestMatchers(HttpMethod.GET, "/api/credits/reste").hasAnyRole("admin", "eqima")
+
+                // Création, modification, suppression des paiements : ADMIN uniquement (token admin, par exemple dans Bruno)
+                // Mises à jour du mobile (une API par attribut + une pour l'état) : api-client ou admin. À placer avant les règles admin.
+                .requestMatchers(HttpMethod.PUT,
+                        "/api/paiements-facture/*/ref-transaction", "/api/paiements-facture/*/ref-facture", "/api/paiements-facture/*/etat",
+                        "/api/paiements-recharge/*/ref-transaction", "/api/paiements-recharge/*/etat", "/api/paiements-recharge/numero-recu-jirama",
+                        "/api/paiements-loowatt/*/ref-transaction", "/api/paiements-loowatt/*/numero-recu", "/api/paiements-loowatt/*/etat").hasAnyRole("api-client", "admin")
+                .requestMatchers(HttpMethod.POST, "/api/paiements-facture/**", "/api/paiements-recharge/**", "/api/paiements-loowatt/**").hasRole("admin")
+                .requestMatchers(HttpMethod.PUT, "/api/paiements-facture/**", "/api/paiements-recharge/**", "/api/paiements-loowatt/**").hasRole("admin")
+                .requestMatchers(HttpMethod.DELETE, "/api/paiements-facture/**", "/api/paiements-recharge/**", "/api/paiements-loowatt/**").hasRole("admin")
+
+                // WebSocket des paiements (mises à jour en direct) : poignée de main ouverte.
+                // Les messages ne contiennent que l'action et l'id ; les données se rechargent via l'API.
+                .requestMatchers("/ws/**").permitAll()
+
+                .anyRequest().hasAnyRole("api-client", "admin")
             )
             .exceptionHandling(e -> e
                 .authenticationEntryPoint(errors)
@@ -75,7 +117,7 @@ public class SecurityConfig {
             Collection<GrantedAuthority> authorities = new ArrayList<>(scopes.convert(jwt));
             Object realmAccess = jwt.getClaim("realm_access");
             if (realmAccess instanceof Map<?, ?> map && map.get("roles") instanceof Collection<?> roles) {
-                roles.forEach(r -> authorities.add(new SimpleGrantedAuthority("ROLE_" + r)));
+                roles.forEach(r -> authorities.add(new SimpleGrantedAuthority("ROLE_" + String.valueOf(r).toLowerCase())));   // rôles en minuscules : « Aro » = « aro »
             }
             return authorities;
         });
