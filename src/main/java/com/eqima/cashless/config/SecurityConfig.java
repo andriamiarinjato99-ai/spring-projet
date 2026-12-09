@@ -73,6 +73,11 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/paiements-loowatt/**")
                         .hasAnyRole("admin", "eqima", "loowatt")
                 // Pages « Assurance » (Auto Moto, Voyazera) : données de l'API externe Aro
+                // Pages « Gestion Kréditéo » (Achat Kredit, Achat en détail) : API cashless, réservées à admin et eqima
+                .requestMatchers(HttpMethod.GET, "/api/kredit/**").hasAnyRole("admin", "eqima")
+                // Section « Factures JIRAMA » (API cashless /api/paiement_facture/...) : admin, eqima et jirama
+                .requestMatchers(HttpMethod.GET, "/api/jirama/**").hasAnyRole("admin", "eqima", "jirama")
+                .requestMatchers(HttpMethod.GET, "/api/aro/voyazera-pro/diagnostic").hasAnyRole("admin", "eqima")
                 .requestMatchers(HttpMethod.GET, "/api/aro/**").hasAnyRole("admin", "eqima", "aro")
                 // Graphiques de la semaine et historique annuel : réservés au seul rôle eqima (à placer avant la règle générale du dashboard)
                 .requestMatchers(HttpMethod.GET, "/api/dashboard/semaine", "/api/dashboard/historique-annuel").hasRole("eqima")

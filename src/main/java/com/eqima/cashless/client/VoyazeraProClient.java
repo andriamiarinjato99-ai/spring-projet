@@ -40,6 +40,9 @@ public class VoyazeraProClient {
 
     private static final Logger log = LoggerFactory.getLogger(VoyazeraProClient.class);
 
+    private static final String CHEMIN_VOYAGES = "/organisateur/api/voyages";
+    private static final String CHEMIN_LISTE_PAR_DEFAUT = "/organisateur/api/voyages/all";
+    private static final String CHEMIN_PAYES_PAR_DEFAUT = "/organisateur/api/voyages/admin/statistiques/payes-par-date";
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {};
     private static final ParameterizedTypeReference<Object> OBJECT_TYPE = new ParameterizedTypeReference<>() {};
 
@@ -53,6 +56,11 @@ public class VoyazeraProClient {
     private String clientId;
     @Value("${app.voyazera-pro.client-secret:}")
     private String clientSecret;   // facultatif : le client est public
+    // Chemins des deux appels : ils peuvent différer d'un environnement à l'autre (staging, production). Vide = chemin d'origine.
+    @Value("${app.voyazera-pro.voyages-path:}")
+    private String voyagesPath;
+    @Value("${app.voyazera-pro.payes-path:}")
+    private String payesPath;
     @Value("${app.voyazera-pro.username:}")
     private String username;
     @Value("${app.voyazera-pro.password:}")
@@ -60,6 +68,8 @@ public class VoyazeraProClient {
 
     private String accessToken;
     private long tokenExpiresAt;
+    private long tokenInterditJusqua;   // après un refus des identifiants par le SSO, on ne réessaie pas avant cette heure
+    private String tokenErreur;
 
     private List<Map<String, Object>> voyagesCache;
     private long voyagesCacheExpiresAt;
@@ -73,6 +83,14 @@ public class VoyazeraProClient {
 
     @PostConstruct
     void init() {
+        // La configuration peut donner l'adresse du serveur (https://voyazera.eqima.org) OU celle de l'API complète
+        // (https://voyazera.eqima.org/organisateur/api/voyages) : le chemin « /organisateur/api/voyages » est ajouté par le code.
+        if (!blank(apiUrl)) {
+            apiUrl = apiUrl.trim().replaceAll("/+$", "");
+            if (apiUrl.endsWith(CHEMIN_VOYAGES)) {
+                apiUrl = apiUrl.substring(0, apiUrl.length() - CHEMIN_VOYAGES.length());
+            }
+        }
         List<String> manquants = new ArrayList<>();
         if (blank(apiUrl)) manquants.add("app.voyazera-pro.api-url (VOYAZERAPRO_API_URL)");
         if (blank(tokenUrl)) manquants.add("app.voyazera-pro.token-url (VOYAZERAPRO_TOKEN_URL)");
@@ -84,6 +102,21 @@ public class VoyazeraProClient {
         } else {
             log.warn("API Voyazera Pro NON configurée, il manque : {}.", String.join(", ", manquants));
         }
+    }
+
+    /** Chemin de la liste de tous les voyages (app.voyazera-pro.voyages-path, sinon « /organisateur/api/voyages/all »). */
+    private String cheminListe() {
+        return blank(voyagesPath) ? CHEMIN_LISTE_PAR_DEFAUT : voyagesPath.trim();
+    }
+
+    /** Tous les voyages, transmis tels quels (page Voyazera Pro). */
+    public Object listeVoyages() {
+        return get(cheminListe(), Map.of());
+    }
+
+    /** Statistiques des voyages payés d'un jour (app.voyazera-pro.payes-path), transmises telles quelles. */
+    public Object statistiquesPayes(String date) {
+        return get(blank(payesPath) ? CHEMIN_PAYES_PAR_DEFAUT : payesPath.trim(), Map.of("date", date));
     }
 
     public boolean isConfigured() {
@@ -103,6 +136,8 @@ public class VoyazeraProClient {
                 invalidateToken();
                 return doGet(path, query);
             }
+        } catch (IllegalStateException e) {   // identifiants refusés par le SSO (voir token())
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, e.getMessage());
         } catch (RestClientException e) {
             log.warn("API Voyazera Pro indisponible ({}) : {}", path, e.getMessage());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "API Voyazera Pro : " + e.getMessage());
@@ -122,9 +157,12 @@ public class VoyazeraProClient {
             return Optional.of(voyagesCache);
         }
         try {
-            Object data = get("/organisateur/api/voyages/all", Map.of());
+            Object data = listeVoyages();
             List<Map<String, Object>> liste = new ArrayList<>();
-            if (data instanceof List<?> items) {
+            // Tableau direct, ou page { content: [...] } selon l'environnement
+            List<?> items = data instanceof List<?> l ? l
+                    : data instanceof Map<?, ?> m0 && m0.get("content") instanceof List<?> c ? c : List.of();
+            {
                 for (Object item : items) {
                     if (item instanceof Map<?, ?> m) {
                         Map<String, Object> ligne = new LinkedHashMap<>();
@@ -140,6 +178,37 @@ public class VoyazeraProClient {
             log.warn("Voyazera Pro indisponible pour le dashboard : {}", e.getMessage());
             return Optional.empty();
         }
+    }
+
+    /**
+     * Diagnostic pour un administrateur : ce que le backend utilise RÉELLEMENT (adresses, client, nom d'utilisateur, longueur du
+     * mot de passe), puis un essai de connexion au SSO sans attendre la pause après un refus. Ne révèle jamais le mot de passe.
+     */
+    public synchronized Map<String, Object> diagnostic() {
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("configure", isConfigured());
+        r.put("apiUrl", apiUrl);
+        r.put("tokenUrl", tokenUrl);
+        r.put("clientId", clientId);
+        r.put("cheminListeVoyages", cheminListe());   // le chemin réellement appelé pour la liste des voyages
+        r.put("secretClientRenseigne", !blank(clientSecret));
+        r.put("utilisateur", username);
+        r.put("longueurMotDePasse", password == null ? 0 : password.length());
+        r.put("espacesAutourDesIdentifiants",
+                (username != null && !username.equals(username.trim())) || (password != null && !password.equals(password.trim())));
+        if (!isConfigured()) {
+            return r;
+        }
+        try {
+            tokenInterditJusqua = 0;
+            accessToken = null;
+            token();
+            r.put("connexionSso", "OK");
+        } catch (RuntimeException e) {
+            r.put("connexionSso", "REFUSÉE");
+            r.put("erreur", e.getMessage());
+        }
+        return r;
     }
 
     private Object doGet(String path, Map<String, String> query) {
@@ -159,6 +228,11 @@ public class VoyazeraProClient {
         if (accessToken != null && now < tokenExpiresAt) {
             return accessToken;
         }
+        if (now < tokenInterditJusqua) {
+            // Identifiants refusés il y a peu : on ne retente pas à chaque appel (le tableau de bord appelle toutes les 30 s),
+            // car des connexions ratées répétées peuvent faire bloquer le compte par Keycloak.
+            throw new IllegalStateException(tokenErreur);
+        }
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "password");
         form.add("client_id", clientId);
@@ -167,12 +241,21 @@ public class VoyazeraProClient {
         }
         form.add("username", username);
         form.add("password", password);
-        Map<String, Object> body = rest.post()
-                .uri(tokenUrl)
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form)
-                .retrieve()
-                .body(MAP_TYPE);
+        Map<String, Object> body;
+        try {
+            body = rest.post()
+                    .uri(tokenUrl)
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
+                    .retrieve()
+                    .body(MAP_TYPE);
+        } catch (HttpClientErrorException e) {   // 400 / 401 du SSO : « invalid_grant », identifiants refusés
+            tokenErreur = "SSO Voyazera Pro : identifiants refusés (" + e.getStatusCode().value() + "). Vérifie VOYAZERAPRO_USERNAME "
+                    + "et VOYAZERAPRO_PASSWORD (compte actif, bon mot de passe), puis relance le backend. Nouvelle tentative automatique dans 2 minutes.";
+            tokenInterditJusqua = now + 120_000;
+            log.warn(tokenErreur);
+            throw new IllegalStateException(tokenErreur);
+        }
         Object at = body == null ? null : body.get("access_token");
         if (at == null) {
             throw new IllegalStateException("Le SSO n'a renvoyé aucun access_token.");

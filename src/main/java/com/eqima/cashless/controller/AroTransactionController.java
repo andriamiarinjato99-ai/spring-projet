@@ -102,15 +102,23 @@ public class AroTransactionController {
     /** Tous les voyages (l'API ne pagine pas : le frontend pagine). */
     @GetMapping("/voyazera-pro")
     public ResponseEntity<Object> voyazeraPro() {
-        return ResponseEntity.ok(proClient.get("/organisateur/api/voyages/all", Map.of()));
+        return ResponseEntity.ok(proClient.listeVoyages());
     }
 
     /** Statistiques des voyages payés pour une date (réponse transmise telle quelle). */
     @GetMapping("/voyazera-pro/payes")
     public ResponseEntity<Object> voyazeraProPayes(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return ResponseEntity.ok(proClient.get(
-                "/organisateur/api/voyages/admin/statistiques/payes-par-date", Map.of("date", date.toString())));
+        return ResponseEntity.ok(proClient.statistiquesPayes(date.toString()));
+    }
+
+    /**
+     * Diagnostic de la liaison Voyazera Pro (admin / eqima, voir SecurityConfig) : GET /api/aro/voyazera-pro/diagnostic.
+     * Montre ce que le backend utilise vraiment et teste la connexion au SSO ; le mot de passe n'est jamais renvoyé.
+     */
+    @GetMapping("/voyazera-pro/diagnostic")
+    public ResponseEntity<Map<String, Object>> voyazeraProDiagnostic() {
+        return ResponseEntity.ok(proClient.diagnostic());
     }
 
     // ------------------------------------------------------------ utilitaires

@@ -62,6 +62,7 @@ public class CashlessCreditClient {
     private record Cache(List<?> valeurs, long expireA) {}
 
     private final RestClient rest;
+    private final RestClient restLong;   // lectures longues : le choix « Tous » peut renvoyer jusqu'à 200 000 lignes
     private final Map<String, Cache> caches = new HashMap<>();
 
     @Value("${app.cashless-api.base-url:}")
@@ -85,6 +86,11 @@ public class CashlessCreditClient {
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
         factory.setReadTimeout(Duration.ofSeconds(15));
         this.rest = RestClient.builder().requestFactory(factory).build();
+
+        JdkClientHttpRequestFactory longue = new JdkClientHttpRequestFactory(
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build());
+        longue.setReadTimeout(Duration.ofSeconds(120));
+        this.restLong = RestClient.builder().requestFactory(longue).build();
     }
 
     @PostConstruct
@@ -152,6 +158,43 @@ public class CashlessCreditClient {
             log.warn("API cashless indisponible : {}", e.getMessage());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "API cashless : " + e.getMessage());
         }
+    }
+
+    /**
+     * Transmet tel quel (octets JSON, sans les relire en objets) une liste de l'API cashless, pour les pages
+     * « Gestion Kréditéo » (/api/kredit/...). chemin : « /transaction/credit/liste-entree/{page}/{nombreItem} », les valeurs
+     * des {…} étant données dans variables. Délai de lecture de 120 s.
+     */
+    public byte[] transmettre(String chemin, Object... variables) {
+        if (blank(baseUrl)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "API cashless non configurée : renseigne app.cashless-api.base-url (variable CASHLESSAPI_URL) pour cet environnement.");
+        }
+        try {
+            try {
+                return octets(chemin, variables);
+            } catch (HttpClientErrorException.Unauthorized e) {
+                if (!avecAuthentification()) throw e;
+                invalidateToken();   // token révoqué : on en redemande un et on réessaie une fois
+                return octets(chemin, variables);
+            }
+        } catch (HttpClientErrorException.Unauthorized | HttpClientErrorException.Forbidden e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "API cashless : accès refusé (" + e.getStatusCode().value() + ").");
+        } catch (RestClientException e) {
+            log.warn("API cashless indisponible ({}) : {}", chemin, e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "API cashless : " + e.getMessage());
+        }
+    }
+
+    private byte[] octets(String chemin, Object[] variables) {
+        RestClient.RequestHeadersSpec<?> spec = restLong.get()
+                .uri(baseUrl + chemin, variables)
+                .accept(MediaType.APPLICATION_JSON);
+        if (avecAuthentification()) {
+            spec = spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + token());
+        }
+        return spec.retrieve().body(byte[].class);
     }
 
     private Map<String, Object> page(String chemin, int page, int taille) {
