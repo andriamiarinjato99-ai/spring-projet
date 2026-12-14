@@ -77,6 +77,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/kredit/**").hasAnyRole("admin", "eqima")
                 // Section « Factures JIRAMA » (API cashless /api/paiement_facture/...) : admin, eqima et jirama
                 .requestMatchers(HttpMethod.GET, "/api/jirama/**").hasAnyRole("admin", "eqima", "jirama")
+                // Sections « Agences et Cashpoints » et « Code de recharges » (lecture seule) : admin, eqima et jirama
+                .requestMatchers(HttpMethod.GET, "/api/agences/**", "/api/recharges/**").hasAnyRole("admin", "eqima", "jirama")
                 .requestMatchers(HttpMethod.GET, "/api/aro/voyazera-pro/diagnostic").hasAnyRole("admin", "eqima")
                 .requestMatchers(HttpMethod.GET, "/api/aro/**").hasAnyRole("admin", "eqima", "aro")
                 // Graphiques de la semaine et historique annuel : réservés au seul rôle eqima (à placer avant la règle générale du dashboard)
