@@ -187,6 +187,42 @@ public class CashlessCreditClient {
         }
     }
 
+    /**
+     * Lit une réponse JSON de l'API cashless dans le type demandé (liste ou objet), par exemple pour les chiffres de l'accueil.
+     * Même authentification et mêmes erreurs que transmettre(), mais délai de lecture de 15 s (réponses courtes).
+     */
+    public <T> T lireJson(String chemin, ParameterizedTypeReference<T> type, Object... variables) {
+        if (blank(baseUrl)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "API cashless non configurée : renseigne app.cashless-api.base-url (variable CASHLESSAPI_URL) pour cet environnement.");
+        }
+        try {
+            try {
+                return corpsJson(chemin, type, variables);
+            } catch (HttpClientErrorException.Unauthorized e) {
+                if (!avecAuthentification()) throw e;
+                invalidateToken();   // token révoqué : on en redemande un et on réessaie une fois
+                return corpsJson(chemin, type, variables);
+            }
+        } catch (HttpClientErrorException.Unauthorized | HttpClientErrorException.Forbidden e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "API cashless : accès refusé (" + e.getStatusCode().value() + ").");
+        } catch (RestClientException e) {
+            log.warn("API cashless indisponible ({}) : {}", chemin, e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "API cashless : " + e.getMessage());
+        }
+    }
+
+    private <T> T corpsJson(String chemin, ParameterizedTypeReference<T> type, Object[] variables) {
+        RestClient.RequestHeadersSpec<?> spec = rest.get()
+                .uri(baseUrl + chemin, variables)
+                .accept(MediaType.APPLICATION_JSON);
+        if (avecAuthentification()) {
+            spec = spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + token());
+        }
+        return spec.retrieve().body(type);
+    }
+
     private byte[] octets(String chemin, Object[] variables) {
         RestClient.RequestHeadersSpec<?> spec = restLong.get()
                 .uri(baseUrl + chemin, variables)

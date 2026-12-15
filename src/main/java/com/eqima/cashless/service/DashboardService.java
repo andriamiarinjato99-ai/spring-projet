@@ -6,15 +6,19 @@ import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.eqima.cashless.dto.DashboardDto;
 import com.eqima.cashless.service.AroService.AroStats;
-import com.eqima.cashless.repository.PaiementFactureRepository;
+import com.eqima.cashless.service.ChiffresExternesService.Chiffre;
+import com.eqima.cashless.service.ChiffresExternesService.Jour;
 import com.eqima.cashless.repository.PaiementLoowattRepository;
-import com.eqima.cashless.repository.PaiementRechargeRepository;
 
 /**
  * Chiffres du tableau de bord pour UN JOUR (le jour courant par défaut) :
@@ -23,6 +27,9 @@ import com.eqima.cashless.repository.PaiementRechargeRepository;
  *   montant Jirakaiky      = montant facture + montant recharge
  *   Nombre de transactions = nombre Jirakaiky + nombre Aro + nombre Loowatt
  *   nombre Jirakaiky       = nombre facture + nombre recharge
+ *
+ * Factures, recharges et Loowatt (montant et nombre du jour) viennent des API externes (ChiffresExternesService), pas de la base locale.
+ * Si l'une ne répond pas, son bloc est signalé dans « indisponibles » (le frontend affiche « — ») et vaut 0 dans les totaux.
  *
  * Seules les sections autorisées pour le rôle de l'utilisateur sont calculées ; les autres valent 0
  * et les totaux ne comptent que les sections visibles (ex. rôle jirama : total = Jirakaiky).
@@ -37,10 +44,9 @@ import com.eqima.cashless.repository.PaiementRechargeRepository;
 @Service
 public class DashboardService {
 
-    private final PaiementFactureRepository factureRepository;
-    private final PaiementRechargeRepository rechargeRepository;
     private final PaiementLoowattRepository loowattRepository;
     private final AroService aroService;
+    private final ChiffresExternesService externes;
 
     @Value("${app.commission.cashpoint}")
     private double commissionCashpoint;
@@ -49,28 +55,29 @@ public class DashboardService {
     @Value("${app.commission.aro-voyageur}")
     private double commissionAroVoyageur;
 
-    public DashboardService(PaiementFactureRepository factureRepository,
-                            PaiementRechargeRepository rechargeRepository,
-                            PaiementLoowattRepository loowattRepository,
-                            AroService aroService) {
+    public DashboardService(PaiementLoowattRepository loowattRepository,
+                            AroService aroService,
+                            ChiffresExternesService externes) {
         this.aroService = aroService;
-        this.factureRepository = factureRepository;
-        this.rechargeRepository = rechargeRepository;
+        this.externes = externes;
         this.loowattRepository = loowattRepository;
     }
 
     // Pas de @Transactional : l'appel à l'API Aro peut durer plusieurs secondes et ne doit pas garder une connexion MySQL.
     public DashboardDto.PaiementsStats paiements(LocalDate date, DashboardDto.Sections sections) {
-        LocalDateTime debut = date.atStartOfDay();
-        LocalDateTime fin = date.plusDays(1).atStartOfDay();
-
         // ----- Aro (API externe), seulement si la section est visible
         AroStats aroStats = sections.aro() ? aroService.du(date).orElse(AroStats.VIDE) : AroStats.VIDE;
 
+        // ----- factures, recharges et Loowatt du jour : API externes, seulement pour les sections visibles
+        List<String> indisponibles = new ArrayList<>();
+        Chiffre cFactures = sections.jirakaiky() ? valeurOuZero(externes.factures(date), "factures", indisponibles) : AUCUN;
+        Chiffre cRecharges = sections.jirakaiky() ? valeurOuZero(externes.recharges(date), "recharges", indisponibles) : AUCUN;
+        Chiffre cLoowatt = sections.loowatt() ? valeurOuZero(externes.loowatt(date), "loowatt", indisponibles) : AUCUN;
+
         // ----- montants du jour
-        double factures = sections.jirakaiky() ? nz(factureRepository.sumMontantTotalEntre(debut, fin)) : 0;
-        double recharges = sections.jirakaiky() ? nz(rechargeRepository.sumMontantTotalEntre(debut, fin)) : 0;
-        double loowatt = sections.loowatt() ? nz(loowattRepository.sumMontantTotalEntre(debut, fin)) : 0;
+        double factures = cFactures.montant();
+        double recharges = cRecharges.montant();
+        double loowatt = cLoowatt.montant();
         double jirakaiky = factures + recharges;
         double aro = aroStats.montantTotal();
 
@@ -81,9 +88,9 @@ public class DashboardService {
                 loowatt);
 
         // ----- nombres de transactions du jour
-        long nFactures = sections.jirakaiky() ? factureRepository.countEntre(debut, fin) : 0;
-        long nRecharges = sections.jirakaiky() ? rechargeRepository.countEntre(debut, fin) : 0;
-        long nLoowatt = sections.loowatt() ? loowattRepository.countEntre(debut, fin) : 0;
+        long nFactures = cFactures.nombre();
+        long nRecharges = cRecharges.nombre();
+        long nLoowatt = cLoowatt.nombre();
         long nJirakaiky = nFactures + nRecharges;
         long nAro = aroStats.nbTotal();
 
@@ -99,29 +106,45 @@ public class DashboardService {
         double commissionLoowatt = nLoowatt * commissionCashpoint;
         double commission = commissionJirakaiky + commissionAro + commissionLoowatt;
 
-        return new DashboardDto.PaiementsStats(date.toString(), sections, montant, transactions, commission);
+        return new DashboardDto.PaiementsStats(date.toString(), sections, montant, transactions, commission, indisponibles);
+    }
+
+    private static final Chiffre AUCUN = new Chiffre(0, 0);
+
+    /** La valeur lue, ou 0 si la source est indisponible (son nom est alors ajouté à « indisponibles »). */
+    private static Chiffre valeurOuZero(Optional<Chiffre> lu, String nom, List<String> indisponibles) {
+        if (lu.isPresent()) {
+            return lu.get();
+        }
+        indisponibles.add(nom);
+        return AUCUN;
     }
 
     /**
      * Nombre et montant des factures, recharges et paiements Loowatt par jour pour la semaine (lundi au dimanche) qui contient « date ».
-     * Mêmes critères de date et de montant que les chiffres du jour (countEntre, sumMontantTotalEntre).
+     * Factures et recharges viennent de l'API recharge (ChiffresExternesService.parJour) ; Loowatt vient encore de la base locale.
+     * Si l'API est indisponible, l'appel échoue avec un message (502) que le graphique affiche, plutôt que des barres à 0.
      * Les séries que le rôle ne voit pas (sections) valent 0.
      */
     public DashboardDto.SemaineStats semaine(LocalDate date, DashboardDto.Sections sections) {
         LocalDate lundi = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        Map<LocalDate, Jour> apiJours = sections.jirakaiky()
+                ? this.externes.parJour().orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "Factures et recharges indisponibles : l'API recharge n'a pas répondu ou sa réponse est illisible (voir les logs du backend)."))
+                : Map.of();
         List<DashboardDto.JourStats> jours = new ArrayList<>();
         for (int i = 0; i < 7; i++) {
             LocalDate jour = lundi.plusDays(i);
             LocalDateTime debut = jour.atStartOfDay();
             LocalDateTime fin = jour.plusDays(1).atStartOfDay();
-            boolean jirakaiky = sections.jirakaiky();
             boolean loowatt = sections.loowatt();
+            Jour j = apiJours.getOrDefault(jour, new Jour(0, 0, 0, 0));   // jour absent = aucun paiement
             jours.add(new DashboardDto.JourStats(jour.toString(),
-                    jirakaiky ? factureRepository.countEntre(debut, fin) : 0,
-                    jirakaiky ? rechargeRepository.countEntre(debut, fin) : 0,
+                    j.nombreFactures(),
+                    j.nombreRecharges(),
                     loowatt ? loowattRepository.countEntre(debut, fin) : 0,
-                    jirakaiky ? nz(factureRepository.sumMontantTotalEntre(debut, fin)) : 0,
-                    jirakaiky ? nz(rechargeRepository.sumMontantTotalEntre(debut, fin)) : 0,
+                    j.montantFactures(),
+                    j.montantRecharges(),
                     loowatt ? nz(loowattRepository.sumMontantTotalEntre(debut, fin)) : 0));
         }
         return new DashboardDto.SemaineStats(lundi.toString(), lundi.plusDays(6).toString(), jours);

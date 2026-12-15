@@ -2,11 +2,13 @@ package com.eqima.cashless.client;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.function.Function;
 
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -64,25 +66,34 @@ public class ApiOuverteClient {
 
     /** API recharge. chemin : « /purchase/getDataPageable?pageNumber={page}&size={n} », les valeurs des {…} étant dans variables. */
     public byte[] recharge(String chemin, Object... variables) {
-        return transmettre("recharge", "app.recharge-api.base-url (variable RECHARGEAPI_URL)", rechargeUrl, chemin, variables);
+        return appeler("recharge", PROP_RECHARGE, rechargeUrl, chemin, variables, r -> r.body(byte[].class));
+    }
+
+    /** API recharge, réponse JSON lue dans le type demandé (liste ou objet), par exemple pour les chiffres de l'accueil. */
+    public <T> T rechargeJson(ParameterizedTypeReference<T> type, String chemin, Object... variables) {
+        return appeler("recharge", PROP_RECHARGE, rechargeUrl, chemin, variables, r -> r.body(type));
     }
 
     /** API prod1. chemin : « /Transactions/transaction/top?datePaiement={d}&top={n} ». */
     public byte[] prod1(String chemin, Object... variables) {
-        return transmettre("prod1", "app.prod1-api.base-url (variable PROD1API_URL)", prod1Url, chemin, variables);
+        return appeler("prod1", PROP_PROD1, prod1Url, chemin, variables, r -> r.body(byte[].class));
     }
 
-    private byte[] transmettre(String nom, String propriete, String baseUrl, String chemin, Object[] variables) {
+    private static final String PROP_RECHARGE = "app.recharge-api.base-url (variable RECHARGEAPI_URL)";
+    private static final String PROP_PROD1 = "app.prod1-api.base-url (variable PROD1API_URL)";
+
+    private <T> T appeler(String nom, String propriete, String baseUrl, String chemin, Object[] variables,
+                          Function<RestClient.ResponseSpec, T> lecture) {
         if (blank(baseUrl)) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "API " + nom + " non configurée : renseigne " + propriete + " pour cet environnement.");
         }
         try {
             try {
-                return appeler(baseUrl + chemin, variables);
+                return lire(baseUrl + chemin, variables, lecture);
             } catch (ResourceAccessException e) {
                 log.warn("API {} : connexion coupée ({}), nouvelle tentative.", nom, e.getMessage());
-                return appeler(baseUrl + chemin, variables);
+                return lire(baseUrl + chemin, variables, lecture);
             }
         } catch (HttpClientErrorException.Unauthorized | HttpClientErrorException.Forbidden e) {
             log.warn("API {} : accès refusé ({})", nom, e.getStatusCode());
@@ -94,12 +105,11 @@ public class ApiOuverteClient {
         }
     }
 
-    private byte[] appeler(String url, Object[] variables) {
-        return rest.get()
+    private <T> T lire(String url, Object[] variables, Function<RestClient.ResponseSpec, T> lecture) {
+        return lecture.apply(rest.get()
                 .uri(url, variables)
                 .accept(MediaType.APPLICATION_JSON)
-                .retrieve()
-                .body(byte[].class);
+                .retrieve());
     }
 
     private static boolean blank(String v) {

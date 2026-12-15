@@ -57,9 +57,11 @@ public class DashboardDto {
     /**
      * date : le jour des chiffres, au format yyyy-MM-dd.
      * commissionCashpoints : commission des cashpoints du jour (Ar), voir DashboardService.
+     * indisponibles : blocs dont l'API externe n'a pas répondu ou a répondu autrement que prévu, parmi
+     * « factures », « recharges » et « loowatt » (le frontend affiche « — » ; leur valeur est comptée comme 0 dans les totaux).
      */
     public record PaiementsStats(String date, Sections sections, Montant montant, Transactions transactions,
-                                 double commissionCashpoints) {}
+                                 double commissionCashpoints, List<String> indisponibles) {}
 
     /**
      * Lignes « Kredit » et « Dettes » du jour. Une valeur null = son API externe est indisponible (le frontend affiche « — »
