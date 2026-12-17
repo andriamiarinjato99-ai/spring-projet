@@ -51,7 +51,7 @@ public class DashboardDto {
     public record CreditMensuel(int annee, List<Integer> annees, List<CreditMois> mois,
                                 double totalKredit, double totalChiffreAffaire, List<CreditAnnee> totaux) {}
 
-    /** Une semaine (lundi au dimanche, 7 jours) pour les graphiques « factures et recharges par jour » (nombre et montant). */
+    /** 7 jours consécutifs, le plus récent en premier (debut = le plus ancien, fin = le plus récent), pour les graphiques « par jour ». */
     public record SemaineStats(String debut, String fin, List<JourStats> jours) {}
 
     /**

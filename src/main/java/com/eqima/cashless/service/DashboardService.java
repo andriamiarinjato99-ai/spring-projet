@@ -1,9 +1,8 @@
 package com.eqima.cashless.service;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.temporal.TemporalAdjusters;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +42,8 @@ import com.eqima.cashless.repository.PaiementLoowattRepository;
  */
 @Service
 public class DashboardService {
+
+    private static final ZoneId MADAGASCAR = ZoneId.of("Indian/Antananarivo");
 
     private final PaiementLoowattRepository loowattRepository;
     private final AroService aroService;
@@ -121,20 +122,23 @@ public class DashboardService {
     }
 
     /**
-     * Nombre et montant des factures, recharges et paiements Loowatt par jour pour la semaine (lundi au dimanche) qui contient « date ».
+     * Nombre et montant des factures, recharges et paiements Loowatt par jour pour les 7 jours qui se terminent à « date »,
+     * le jour le plus récent en premier (« date » elle-même, puis la veille, etc.). Le jour en cours n'est jamais affiché : il est
+     * déjà dans les cartes du haut de l'accueil. Une date d'aujourd'hui ou du futur est donc ramenée à hier.
      * Factures et recharges viennent de l'API recharge (ChiffresExternesService.parJour) ; Loowatt vient encore de la base locale.
      * Si l'API est indisponible, l'appel échoue avec un message (502) que le graphique affiche, plutôt que des barres à 0.
      * Les séries que le rôle ne voit pas (sections) valent 0.
      */
     public DashboardDto.SemaineStats semaine(LocalDate date, DashboardDto.Sections sections) {
-        LocalDate lundi = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate hier = LocalDate.now(MADAGASCAR).minusDays(1);
+        LocalDate dernierJour = date.isAfter(hier) ? hier : date;
         Map<LocalDate, Jour> apiJours = sections.jirakaiky()
                 ? this.externes.parJour().orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                         "Factures et recharges indisponibles : l'API recharge n'a pas répondu ou sa réponse est illisible (voir les logs du backend)."))
                 : Map.of();
         List<DashboardDto.JourStats> jours = new ArrayList<>();
         for (int i = 0; i < 7; i++) {
-            LocalDate jour = lundi.plusDays(i);
+            LocalDate jour = dernierJour.minusDays(i);   // i = 0 : le dernier jour (hier) d'abord
             LocalDateTime debut = jour.atStartOfDay();
             LocalDateTime fin = jour.plusDays(1).atStartOfDay();
             boolean loowatt = sections.loowatt();
@@ -147,7 +151,7 @@ public class DashboardService {
                     j.montantRecharges(),
                     loowatt ? nz(loowattRepository.sumMontantTotalEntre(debut, fin)) : 0));
         }
-        return new DashboardDto.SemaineStats(lundi.toString(), lundi.plusDays(6).toString(), jours);
+        return new DashboardDto.SemaineStats(dernierJour.minusDays(6).toString(), dernierJour.toString(), jours);
     }
 
     private static double nz(Double value) {

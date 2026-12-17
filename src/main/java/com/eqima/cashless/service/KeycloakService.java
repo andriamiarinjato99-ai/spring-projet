@@ -57,7 +57,10 @@ public class KeycloakService {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", grantType);
         form.add("client_id", clientId);
-        form.add("client_secret", clientSecret);
+        // Client public (comme « transactions ») : pas de secret, on n'envoie donc pas de client_secret vide
+        if (clientSecret != null && !clientSecret.isBlank()) {
+            form.add("client_secret", clientSecret);
+        }
         return form;
     }
 

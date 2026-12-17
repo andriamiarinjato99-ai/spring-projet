@@ -141,8 +141,9 @@ public class DashboardController {
     }
 
     /**
-     * Graphiques « factures, recharges et Loowatt par jour » (nombre et montant) : une semaine (lundi au dimanche) par appel.
-     * GET /api/dashboard/semaine[?date=2026-11-16] : la semaine qui contient la date (par défaut la semaine courante).
+     * Graphiques « factures, recharges et Loowatt par jour » (nombre et montant) : 7 jours par appel, le plus récent en premier.
+     * GET /api/dashboard/semaine[?date=2026-11-16] : les 7 jours qui se terminent à cette date (par défaut hier). Le jour en cours
+     * n'est jamais affiché (il est déjà dans les cartes de l'accueil) : une date d'aujourd'hui ou du futur est ramenée à hier.
      * Réservé au seul rôle eqima (règle aussi dans SecurityConfig) : les autres reçoivent un 403.
      */
     @GetMapping("/semaine")

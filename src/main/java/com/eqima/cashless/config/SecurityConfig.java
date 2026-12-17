@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -115,7 +116,26 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** Transforme les scopes + les rôles realm Keycloak (realm_access.roles) en authorities Spring. */
+    /** Claim Keycloak qui liste les groupes de l'utilisateur (mapper « Group Membership », ajouté au token d'accès). */
+    private static final String CLAIM_GROUPES = "user_groups";
+
+    /**
+     * Groupes Keycloak reconnus par la console, et le rôle que chacun donne (les règles ci-dessus restent écrites avec hasRole).
+     * Les autres groupes (Loowatt, Cashpoint, CNaPS…) n'ouvrent aucun accès pour l'instant : on les ajoute ici, un par un, plus tard.
+     * Cette liste est la même que dans le frontend (src/lib/auth.js).
+     */
+    private static final Map<String, String> ROLE_PAR_GROUPE = Map.of(
+            "EQIMA", "eqima",
+            "JIRAMA", "jirama",
+            "ARO", "aro");
+
+    /**
+     * Transforme les scopes, les groupes Keycloak (user_groups) et les rôles realm (realm_access.roles) en authorities Spring.
+     *
+     *   - groupe « EQIMA »  -> GROUP_EQIMA et, s'il est reconnu (ROLE_PAR_GROUPE), ROLE_eqima ;
+     *   - « /EQIMA » (chemin complet) est accepté ; pour « /EQIMA/Tana », chaque niveau compte : EQIMA (le groupe parent) et TANA ;
+     *   - rôles realm : lus comme avant, pour les comptes machine (api-client), admin et le Keycloak de développement.
+     */
     @Bean
     public JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtGrantedAuthoritiesConverter scopes = new JwtGrantedAuthoritiesConverter();
@@ -125,6 +145,21 @@ public class SecurityConfig {
             Object realmAccess = jwt.getClaim("realm_access");
             if (realmAccess instanceof Map<?, ?> map && map.get("roles") instanceof Collection<?> roles) {
                 roles.forEach(r -> authorities.add(new SimpleGrantedAuthority("ROLE_" + String.valueOf(r).toLowerCase())));   // rôles en minuscules : « Aro » = « aro »
+            }
+            if (jwt.getClaim(CLAIM_GROUPES) instanceof Collection<?> groupes) {
+                for (Object groupe : groupes) {
+                    for (String niveau : String.valueOf(groupe).split("/")) {
+                        String nom = niveau.trim().toUpperCase(Locale.ROOT);
+                        if (nom.isEmpty()) {
+                            continue;
+                        }
+                        authorities.add(new SimpleGrantedAuthority("GROUP_" + nom));
+                        String role = ROLE_PAR_GROUPE.get(nom);
+                        if (role != null) {
+                            authorities.add(new SimpleGrantedAuthority("ROLE_" + role));
+                        }
+                    }
+                }
             }
             return authorities;
         });
