@@ -51,7 +51,7 @@ public class DashboardDto {
     public record CreditMensuel(int annee, List<Integer> annees, List<CreditMois> mois,
                                 double totalKredit, double totalChiffreAffaire, List<CreditAnnee> totaux) {}
 
-    /** 7 jours consécutifs, le plus récent en premier (debut = le plus ancien, fin = le plus récent), pour les graphiques « par jour ». */
+    /** Des jours consécutifs (7 ou plus), le plus récent en premier (debut = le plus ancien, fin = le plus récent), pour les graphiques « par jour ». */
     public record SemaineStats(String debut, String fin, List<JourStats> jours) {}
 
     /**

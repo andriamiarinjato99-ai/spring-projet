@@ -141,21 +141,27 @@ public class DashboardController {
     }
 
     /**
-     * Graphiques « factures, recharges et Loowatt par jour » (nombre et montant) : 7 jours par appel, le plus récent en premier.
-     * GET /api/dashboard/semaine[?date=2026-11-16] : les 7 jours qui se terminent à cette date (par défaut hier). Le jour en cours
-     * n'est jamais affiché (il est déjà dans les cartes de l'accueil) : une date d'aujourd'hui ou du futur est ramenée à hier.
+     * Graphiques « factures, recharges et Loowatt par jour » (nombre et montant) : plusieurs jours en un seul appel, le plus récent
+     * en premier. Le frontend charge 84 jours (12 semaines) à l'ouverture, puis navigue d'une semaine à l'autre sans rappeler l'API.
+     * GET /api/dashboard/semaine[?date=2026-11-16][&nombre=84] : les « nombre » jours (7 par défaut, de 1 à 366) qui se terminent à
+     * cette date (par défaut hier). Le jour en cours n'est jamais affiché (il est déjà dans les cartes de l'accueil) : une date
+     * d'aujourd'hui ou du futur est ramenée à hier.
      * Réservé au seul rôle eqima (règle aussi dans SecurityConfig) : les autres reçoivent un 403.
      */
     @GetMapping("/semaine")
     public ResponseEntity<DashboardDto.SemaineStats> semaine(
             @RequestParam(name = "date", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(name = "nombre", defaultValue = "7") int nombre,
             Authentication authentication) {
         if (!has(authentication, "eqima")) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Les graphiques sont réservés au rôle eqima.");
         }
+        if (nombre < 1 || nombre > 366) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "nombre doit être compris entre 1 et 366.");
+        }
         LocalDate jour = date != null ? date : LocalDate.now(MADAGASCAR);
-        return ResponseEntity.ok(service.semaine(jour, sections(authentication)));
+        return ResponseEntity.ok(service.semaine(jour, nombre, sections(authentication)));
     }
 
     private static DashboardDto.Sections sections(Authentication auth) {
