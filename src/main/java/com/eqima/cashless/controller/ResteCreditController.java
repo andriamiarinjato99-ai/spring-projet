@@ -13,6 +13,7 @@ import com.eqima.cashless.service.ResteCreditService;
 
 /**
  * Page « Reste du Kredit » : GET /api/credits/reste  (filtre facultatif : ?idCashpoint=1)
+ * Les données viennent de l'API cashless /transaction/credit/credit-reste-general (voir ResteCreditService), plus de la base locale.
  * Réservé aux rôles eqima et admin (voir SecurityConfig).
  */
 @RestController

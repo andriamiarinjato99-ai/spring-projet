@@ -8,6 +8,8 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -62,12 +64,13 @@ public class DashboardController {
     public ResponseEntity<DashboardDto.ChiffreAffairesJour> chiffreAffairesJour(
             @RequestParam(name = "date", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
-            Authentication authentication) {
+            Authentication authentication,
+            @AuthenticationPrincipal Jwt jwt) {
         if (!sections(authentication).chiffreAffaires()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Ton rôle n'a pas accès au chiffre d'affaires.");
         }
         LocalDate jour = date != null ? date : LocalDate.now(MADAGASCAR);
-        return ResponseEntity.ok(chiffreAffairesJourService.pour(jour));
+        return ResponseEntity.ok(chiffreAffairesJourService.pour(jour, jwt.getTokenValue()));
     }
 
     /**

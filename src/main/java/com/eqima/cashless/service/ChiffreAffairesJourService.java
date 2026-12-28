@@ -1,5 +1,6 @@
 package com.eqima.cashless.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import org.slf4j.Logger;
@@ -17,7 +18,7 @@ import com.eqima.cashless.dto.DashboardDto;
  *
  *  - Kredit = somme du « montantPaye » des achats de crédit dont « dateAchat » est le jour affiché (0 s'il n'y en a pas),
  *    d'après l'API cashless journalière (déjà chargée pour le graphique, donc sans appel de plus).
- *  - Dettes = montant de la dette renvoyé par l'API des dettes (valeur actuelle, sans date).
+ *  - Dettes = « late » (en retard) + « upcoming » (à venir) renvoyés par krediteo (valeur actuelle).
  *
  * Chaque valeur est indépendante : si son API est en panne ou non configurée, elle vaut null (le frontend affiche « — »
  * au lieu d'un 0 trompeur) et l'autre s'affiche quand même.
@@ -35,7 +36,7 @@ public class ChiffreAffairesJourService {
         this.detteClient = detteClient;
     }
 
-    public DashboardDto.ChiffreAffairesJour pour(LocalDate date) {
+    public DashboardDto.ChiffreAffairesJour pour(LocalDate date, String token) {
         Double kredit = null;
         String erreurKredit = null;
         try {
@@ -50,14 +51,24 @@ public class ChiffreAffairesJourService {
         }
 
         Double dettes = null;
+        Double dettesRetard = null;
+        Double dettesAVenir = null;
         String erreurDettes = null;
         try {
-            dettes = detteClient.montantDette();
+            DetteApiClient.DebtProgress dette = detteClient.progression(token);
+            dettesRetard = montant(dette.late());
+            dettesAVenir = montant(dette.upcoming());
+            dettes = dettesRetard + dettesAVenir;
         } catch (RuntimeException e) {
             log.warn("Dettes indisponibles : {}", e.getMessage());
             erreurDettes = cause(e);
         }
-        return new DashboardDto.ChiffreAffairesJour(date.toString(), kredit, dettes, erreurKredit, erreurDettes);
+        return new DashboardDto.ChiffreAffairesJour(date.toString(), kredit, dettes, dettesRetard, dettesAVenir,
+                erreurKredit, erreurDettes);
+    }
+
+    private static double montant(BigDecimal valeur) {
+        return valeur == null ? 0 : valeur.doubleValue();
     }
 
     /** Texte lisible de l'erreur (le motif d'un ResponseStatusException, sinon le message), pour l'afficher sous la ligne. */

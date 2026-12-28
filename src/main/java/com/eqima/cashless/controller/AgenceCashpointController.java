@@ -57,7 +57,7 @@ public class AgenceCashpointController {
         if (top < 1 || top > 100) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "top doit être compris entre 1 et 100.");
         }
-        return json(ouverte.prod1("/Transactions/transaction/top?datePaiement={d}&top={n}", date.toString(), top));
+        return json(ouverte.prod1("/transaction/top?datePaiement={d}&top={n}", date.toString(), top));
     }
 
     /** La réponse de l'API externe est renvoyée telle quelle, en JSON. */

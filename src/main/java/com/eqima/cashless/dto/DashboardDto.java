@@ -67,5 +67,6 @@ public class DashboardDto {
      * Lignes « Kredit » et « Dettes » du jour. Une valeur null = son API externe est indisponible (le frontend affiche « — »
      * et, dessous, la cause renvoyée dans erreurKredit / erreurDettes).
      */
-    public record ChiffreAffairesJour(String date, Double kredit, Double dettes, String erreurKredit, String erreurDettes) {}
+    public record ChiffreAffairesJour(String date, Double kredit, Double dettes, Double dettesRetard, Double dettesAVenir,
+                                      String erreurKredit, String erreurDettes) {}
 }
